@@ -30,9 +30,9 @@ import {
   createInitialState,
   generatePbdSync,
   loadState,
-  parseRaporCsv,
   saveState,
 } from './data/defaults.ts'
+import { parseRaporFile } from './data/raporFileLoader.ts'
 import { Onboarding } from './components/Onboarding.tsx'
 import { DashboardView } from './components/DashboardView.tsx'
 import { RaporPbdView } from './components/RaporPbdView.tsx'
@@ -169,7 +169,9 @@ export function App() {
 
   function handleScoreChange(kode: string, skor: number) {
     setState((prev) => {
-      const indikator = prev.indikator.map((i) => (i.kode === kode ? { ...i, skor } : i))
+      const indikator = prev.indikator.map((i) =>
+        i.kode === kode ? { ...i, skor, capaianResmi: undefined } : i
+      )
       return {
         ...prev,
         indikator,
@@ -181,42 +183,60 @@ export function App() {
   }
 
   async function handleUploadFile(file: File) {
-    const ext = file.name.split('.').pop()?.toLowerCase()
-    if (ext === 'csv') {
-      const text = await file.text()
-      setState((prev) => {
-        const { indikator, updatedCount } = parseRaporCsv(text, prev.indikator)
-        notify(
-          updatedCount > 0
-            ? `Berhasil memperbarui ${updatedCount} indikator dari ${file.name}`
-            : `File ${file.name} dibaca. Pastikan kolom berisi kode indikator (A.1, A.2, dll.)`
-        )
-        return {
-          ...prev,
-          indikator,
-          lastUploadedFile: file.name,
-          kosp: prev.kosp.bab1Custom
-            ? prev.kosp
-            : { ...prev.kosp, bab1: buildKospBab1(prev.school, indikator) },
-        }
-      })
-      return
+    try {
+      const parsed = await parseRaporFile(file, state.indikator)
+      setState((prev) => ({
+        ...prev,
+        indikator: parsed.indikator,
+        rekomendasiPrioritas:
+          parsed.rekomendasiPrioritas.length > 0
+            ? parsed.rekomendasiPrioritas
+            : prev.rekomendasiPrioritas,
+        raporMeta: parsed.meta,
+        kosp: prev.kosp.bab1Custom
+          ? prev.kosp
+          : { ...prev.kosp, bab1: buildKospBab1(prev.school, parsed.indikator) },
+      }))
+      notify(
+        parsed.updatedCount > 0 || parsed.rekomendasiPrioritas.length > 0
+          ? `Impor berhasil: ${parsed.meta.totalIndikatorDibaca} indikator & ${parsed.rekomendasiPrioritas.length} rekomendasi prioritas terbaca.`
+          : `File ${file.name} dibaca, namun tidak ditemukan baris indikator Rapor Pendidikan yang cocok.`
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca file Rapor Pendidikan.'
+      notify(msg)
     }
-    setState((prev) => ({ ...prev, lastUploadedFile: file.name }))
-    notify(
-      `File ${file.name} tercatat. Untuk impor skor otomatis di MVP gunakan format .csv atau ubah skor langsung di matriks.`
-    )
+  }
+
+  function handleApplyDetectedSchool(namaSekolah: string) {
+    setState((prev) => {
+      const nextSchool = { ...prev.school, namaSekolah }
+      return {
+        ...prev,
+        school: nextSchool,
+        kosp: prev.kosp.bab1Custom
+          ? prev.kosp
+          : { ...prev.kosp, bab1: buildKospBab1(nextSchool, prev.indikator) },
+      }
+    })
+    notify(`Identitas sekolah diperbarui menjadi ${namaSekolah}.`)
   }
 
   function handleSyncPbd() {
     setState((prev) => {
-      const result = generatePbdSync(prev.indikator, prev.rkjm, prev.rkt, prev.rkas)
+      const result = generatePbdSync(
+        prev.indikator,
+        prev.rkjm,
+        prev.rkt,
+        prev.rkas,
+        prev.rekomendasiPrioritas
+      )
       const { addedRkjm, addedRkt, addedRkas, prioritasCount } = result.summary
       const totalAdded = addedRkjm + addedRkt + addedRkas
       notify(
         totalAdded > 0
           ? `Sinkron PBD selesai: +${addedRkjm} RKJM, +${addedRkt} RKT, +${addedRkas} RKAS.`
-          : `${prioritasCount} indikator prioritas sudah tersinkron di RKJM, RKT & RKAS.`
+          : `${prioritasCount} rekomendasi prioritas sudah tersinkron di RKJM, RKT & RKAS.`
       )
       return {
         ...prev,
@@ -406,10 +426,13 @@ export function App() {
 
           {activeMenu === 'pbd' && (
             <RaporPbdView
+              schoolName={state.school.namaSekolah}
               indikator={state.indikator}
-              lastUploadedFile={state.lastUploadedFile}
+              rekomendasiPrioritas={state.rekomendasiPrioritas}
+              raporMeta={state.raporMeta}
               onScoreChange={handleScoreChange}
               onUploadFile={handleUploadFile}
+              onApplyDetectedSchool={handleApplyDetectedSchool}
               onGenerateSync={handleSyncPbd}
             />
           )}

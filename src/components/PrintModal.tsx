@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Printer, X } from 'lucide-react'
 import type { AppState, NavMenuId } from '../types.ts'
-import { calcRkasSummary, formatRupiah, getCapaian } from '../data/defaults.ts'
+import { calcRkasSummary, formatRupiah, getEffectiveCapaian } from '../data/defaults.ts'
 
 interface PrintModalProps {
   state: AppState
@@ -157,7 +157,7 @@ export function PrintModal({ state, initialSection, onClose }: PrintModalProps) 
                       </td>
                       <td className="border border-slate-300 p-2 text-center">{i.skor}</td>
                       <td className="border border-slate-300 p-2 text-center">
-                        {getCapaian(i.skor)}
+                        {getEffectiveCapaian(i)}
                       </td>
                       <td className="border border-slate-300 p-2">{i.rekomendasi}</td>
                     </tr>

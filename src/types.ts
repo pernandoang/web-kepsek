@@ -26,12 +26,39 @@ export interface IndikatorPbd {
   kode: string
   nama: string
   skor: number
+  capaianResmi?: CapaianLabel
+  perubahanSkor?: string
+  peringkatKab?: string
+  peringkatNasional?: string
   refleksi: string
   rekomendasi: string
   standarSnp: string
   komponenBos: string
   estimasiBiaya: number
   penanggungJawab: string
+}
+
+export interface RekomendasiPrioritasItem {
+  id: string
+  kodeIdentifikasi: string
+  identifikasi: string
+  capaian: string
+  skor: string
+  akarLevel1: string
+  akarLevel2: string
+  kegiatanBenahi: string
+  inspirasi: string
+  tautanReferensi: string
+  kegiatanArkas: string[]
+}
+
+export interface RaporImportMeta {
+  fileName: string
+  namaSekolah?: string
+  tahun?: string
+  diperbarui?: string
+  totalIndikatorDibaca: number
+  totalRekomendasiPrioritas: number
 }
 
 export type JenisAgenda = 'kegiatan' | 'asesmen' | 'libur'
@@ -83,11 +110,12 @@ export interface AppState {
   isLoggedIn: boolean
   school: SchoolIdentity
   indikator: IndikatorPbd[]
+  rekomendasiPrioritas: RekomendasiPrioritasItem[]
+  raporMeta: RaporImportMeta | null
   agenda: AgendaKalender[]
   rkjm: ProgramRkjm[]
   rkt: KegiatanRkt[]
   paguBos: number
   rkas: ItemRkas[]
   kosp: KospData
-  lastUploadedFile: string | null
 }

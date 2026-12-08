@@ -6,8 +6,10 @@ import type {
   ItemRkas,
   KegiatanRkt,
   ProgramRkjm,
+  RekomendasiPrioritasItem,
   SchoolIdentity,
 } from '../types.ts'
+import { parseRaporCsvText } from './raporParser.ts'
 
 export const STORAGE_KEY = 'simkepsek_mvp_state_v1'
 
@@ -295,9 +297,15 @@ export function getCapaian(skor: number): CapaianLabel {
   return 'Baik'
 }
 
+export function getEffectiveCapaian(
+  ind: Pick<IndikatorPbd, 'skor' | 'capaianResmi'>
+): CapaianLabel {
+  return ind.capaianResmi ?? getCapaian(ind.skor)
+}
+
 export function clampScore(value: number): number {
   if (!Number.isFinite(value)) return 0
-  return Math.round(Math.min(100, Math.max(0, value)) * 10) / 10
+  return Math.round(Math.min(100, Math.max(0, value)) * 100) / 100
 }
 
 export function formatRupiah(amount: number): string {
@@ -343,8 +351,8 @@ export function calcEffectiveDays(tahunAjaran: string, agenda: AgendaKalender[])
 }
 
 export function buildKospBab1(school: SchoolIdentity, indikator: IndikatorPbd[]): string {
-  const baik = indikator.filter((i) => getCapaian(i.skor) === 'Baik')
-  const benahi = indikator.filter((i) => getCapaian(i.skor) !== 'Baik')
+  const baik = indikator.filter((i) => getEffectiveCapaian(i) === 'Baik')
+  const benahi = indikator.filter((i) => getEffectiveCapaian(i) !== 'Baik')
   const alamatText = school.alamat.trim() || 'lingkungan satuan pendidikan setempat'
   const dinasText = school.dinasPendidikan.trim() || 'Dinas Pendidikan setempat'
 
@@ -363,13 +371,32 @@ export function buildKospBab1(school: SchoolIdentity, indikator: IndikatorPbd[])
   return `${school.namaSekolah} (NPSN: ${school.npsn}) merupakan satuan pendidikan jenjang ${school.jenjang} yang beralamat di ${alamatText} di bawah binaan ${dinasText}. Berdasarkan analisis Rapor Pendidikan Tahun Ajaran ${school.tahunAjaran}, kekuatan utama satuan pendidikan terletak pada indikator ${kekuatanText}. ${fokusText}`
 }
 
+function inferKomponenBos(arkasText: string, fallback: string): string {
+  const t = arkasText.toLowerCase()
+  if (t.includes('perpustakaan') || t.includes('buku')) return 'Pengembangan Perpustakaan'
+  if (t.includes('kompetensi guru') || t.includes('kompetensi pendidik') || t.includes('pelatihan') || t.includes('kelompok belajar')) {
+    return 'Pengembangan Profesi Guru (PTK)'
+  }
+  if (t.includes('asesmen') || t.includes('soal') || t.includes('supervisi')) {
+    return 'Asesmen & Evaluasi Pembelajaran'
+  }
+  if (t.includes('perencanaan') || t.includes('kurikulum') || t.includes('visi misi')) {
+    return 'Administrasi Kegiatan Sekolah'
+  }
+  if (t.includes('media pembelajaran')) return 'Penyediaan Alat Multimedia'
+  if (t.includes('karakter') || t.includes('ekstrakurikuler') || t.includes('perundungan') || t.includes('kekerasan') || t.includes('ramah anak')) {
+    return 'Kegiatan Pembelajaran & Ekstrakurikuler'
+  }
+  return fallback
+}
+
 export function generatePbdSync(
   indikator: IndikatorPbd[],
   rkjm: ProgramRkjm[],
   rkt: KegiatanRkt[],
-  rkas: ItemRkas[]
+  rkas: ItemRkas[],
+  rekomendasiPrioritas: RekomendasiPrioritasItem[] = []
 ) {
-  const prioritas = indikator.filter((i) => i.skor < 80)
   let addedRkjm = 0
   let addedRkt = 0
   let addedRkas = 0
@@ -377,6 +404,68 @@ export function generatePbdSync(
   const nextRkjm = [...rkjm]
   const nextRkt = [...rkt]
   const nextRkas = [...rkas]
+  const indByCode = new Map(indikator.map((i) => [i.kode, i]))
+
+  // If official Kemendikdasmen Rekomendasi Prioritas rows exist, sync directly from them
+  if (rekomendasiPrioritas.length > 0) {
+    const uniqueCodes = new Set<string>()
+    for (const rec of rekomendasiPrioritas) {
+      const ind = indByCode.get(rec.kodeIdentifikasi)
+      uniqueCodes.add(rec.kodeIdentifikasi)
+
+      const akarLabel = `${rec.identifikasi} → ${rec.akarLevel2 || rec.akarLevel1}`
+      if (!nextRkt.some((r) => r.akarMasalah === akarLabel || r.kegiatan === rec.kegiatanBenahi)) {
+        nextRkt.push({
+          id: `rkt-pbd-${rec.id}`,
+          akarMasalah: akarLabel,
+          kegiatan: rec.kegiatanBenahi,
+          indikator: `Peningkatan capaian ${rec.identifikasi} (${rec.akarLevel2 || rec.akarLevel1})`,
+          jadwal: rec.capaian.toLowerCase().startsWith('kurang')
+            ? 'Triwulan 1 (Jul–Sep)'
+            : 'Triwulan 2 (Okt–Des)',
+          penanggungJawab: ind?.penanggungJawab ?? 'Wakasek Kurikulum',
+        })
+        addedRkt++
+      }
+
+      const arkasUraian = rec.kegiatanArkas[0]
+      if (arkasUraian && !nextRkas.some((r) => r.uraian.toLowerCase() === arkasUraian.toLowerCase())) {
+        nextRkas.push({
+          id: `rkas-pbd-${rec.id}`,
+          komponen: inferKomponenBos(arkasUraian, ind?.komponenBos ?? 'Kegiatan Pembelajaran & Ekstrakurikuler'),
+          uraian: arkasUraian,
+          volume: 1,
+          satuan: 'Kegiatan',
+          hargaSatuan: ind?.estimasiBiaya ?? 7500000,
+        })
+        addedRkas++
+      }
+    }
+
+    for (const kode of uniqueCodes) {
+      const ind = indByCode.get(kode)
+      if (!ind) continue
+      if (!nextRkjm.some((r) => r.program.includes(kode) || r.program.toLowerCase().includes(ind.nama.toLowerCase()))) {
+        nextRkjm.push({
+          id: `rkjm-sync-${kode}`,
+          standar: ind.standarSnp,
+          program: `Penguatan ${ind.nama} Berbasis PBD (${kode})`,
+          target: `Capaian ${ind.nama} meningkat ke kategori Baik`,
+          tahun: [true, true, true, false],
+        })
+        addedRkjm++
+      }
+    }
+
+    return {
+      rkjm: nextRkjm,
+      rkt: nextRkt,
+      rkas: nextRkas,
+      summary: { prioritasCount: rekomendasiPrioritas.length, addedRkjm, addedRkt, addedRkas },
+    }
+  }
+
+  const prioritas = indikator.filter((i) => getEffectiveCapaian(i) !== 'Baik')
 
   for (const ind of prioritas) {
     const labelAkar = `${ind.kode} ${ind.nama} (Skor ${ind.skor})`
@@ -427,30 +516,7 @@ export function generatePbdSync(
 }
 
 export function parseRaporCsv(csvText: string, current: IndikatorPbd[]) {
-  // shortcut: parses text CSV directly in browser; binary .xlsx/.pdf files need SheetJS/PDF.js when upgrading to full importer
-  const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  const updates = new Map<string, number>()
-
-  for (const line of lines) {
-    const delimiter = line.includes(';') ? ';' : ','
-    const cols = line.split(delimiter).map((c) => c.replace(/^"|"$/g, '').trim())
-    const codeCol = cols.find((c) => /^(A\.[1-3]|D\.[148])\b/i.test(c))
-    if (!codeCol) continue
-    const codeMatch = codeCol.match(/^(A\.[1-3]|D\.[148])/i)
-    if (!codeMatch) continue
-    const kode = codeMatch[1].toUpperCase()
-    const scoreCol = cols.find((c) => /^\d{1,3}([.,]\d+)?$/.test(c))
-    if (!scoreCol) continue
-    const parsed = Number(scoreCol.replace(',', '.'))
-    if (Number.isFinite(parsed)) {
-      updates.set(kode, clampScore(parsed))
-    }
-  }
-
-  const next = current.map((item) =>
-    updates.has(item.kode) ? { ...item, skor: updates.get(item.kode)! } : item
-  )
-  return { indikator: next, updatedCount: updates.size }
+  return parseRaporCsvText(csvText, current)
 }
 
 export function createInitialState(school: SchoolIdentity = DEMO_SCHOOL, isLoggedIn = false): AppState {
@@ -459,6 +525,8 @@ export function createInitialState(school: SchoolIdentity = DEMO_SCHOOL, isLogge
     isLoggedIn,
     school: { ...school },
     indikator,
+    rekomendasiPrioritas: [],
+    raporMeta: null,
     agenda: createDefaultAgenda(school.tahunAjaran),
     rkjm: DEFAULT_RKJM.map((r) => ({ ...r, tahun: [...r.tahun] as [boolean, boolean, boolean, boolean] })),
     rkt: DEFAULT_RKT.map((r) => ({ ...r })),
@@ -492,7 +560,6 @@ export function createInitialState(school: SchoolIdentity = DEMO_SCHOOL, isLogge
         '3. Evaluasi tahunan KOSP berdasarkan hasil Rapor Pendidikan dan umpan balik warga sekolah.',
       ].join('\n'),
     },
-    lastUploadedFile: null,
   }
 }
 

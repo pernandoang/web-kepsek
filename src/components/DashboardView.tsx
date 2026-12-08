@@ -11,7 +11,12 @@ import {
   Wallet,
 } from 'lucide-react'
 import type { AppState, NavMenuId } from '../types.ts'
-import { calcEffectiveDays, calcRkasSummary, formatRupiah, getCapaian } from '../data/defaults.ts'
+import {
+  calcEffectiveDays,
+  calcRkasSummary,
+  formatRupiah,
+  getEffectiveCapaian,
+} from '../data/defaults.ts'
 
 interface DashboardViewProps {
   state: AppState
@@ -26,7 +31,7 @@ export function DashboardView({ state, onNavigate, onSyncPbd }: DashboardViewPro
           (state.indikator.reduce((sum, i) => sum + i.skor, 0) / state.indikator.length) * 10
         ) / 10
       : 0
-  const perluBenahiCount = state.indikator.filter((i) => i.skor < 80).length
+  const perluBenahiCount = state.indikator.filter((i) => getEffectiveCapaian(i) !== 'Baik').length
   const { hariEfektif, pekanEfektif } = calcEffectiveDays(state.school.tahunAjaran, state.agenda)
   const rkas = calcRkasSummary(state.paguBos, state.rkas)
 
@@ -189,7 +194,7 @@ export function DashboardView({ state, onNavigate, onSyncPbd }: DashboardViewPro
 
           <div className="space-y-4">
             {state.indikator.map((item) => {
-              const capaian = getCapaian(item.skor)
+              const capaian = getEffectiveCapaian(item)
               const barColor =
                 capaian === 'Kurang'
                   ? 'bg-red-500'
